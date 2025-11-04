@@ -199,6 +199,26 @@ public interface IParser
     Task<T[]> ParseAsync<T>(string[] lines) where T : IFileLine, new();
     Task<T[]> ParseAsync<T>(byte[] bytes, Encoding encoding = null) where T : IFileLine, new();
     Task<T[]> ParseAsync<T>(Stream stream, Encoding encoding = null) where T : IFileLine, new();
+
+    // TryParse methods with explicit Result<T[]> return type
+    Result<T[]> TryParse<T>(string filepath) where T : IFileLine, new();
+    Result<T[]> TryParse<T>(string filepath, ParseOptions options) where T : IFileLine, new();
+    Result<T[]> TryParse<T>(string[] lines) where T : IFileLine, new();
+    Result<T[]> TryParse<T>(string[] lines, ParseOptions options) where T : IFileLine, new();
+    Result<T[]> TryParse<T>(byte[] bytes, Encoding encoding = null) where T : IFileLine, new();
+    Result<T[]> TryParse<T>(byte[] bytes, Encoding encoding, ParseOptions options) where T : IFileLine, new();
+    Result<T[]> TryParse<T>(Stream stream, Encoding encoding = null) where T : IFileLine, new();
+    Result<T[]> TryParse<T>(Stream stream, Encoding encoding, ParseOptions options) where T : IFileLine, new();
+
+    // Asynchronous TryParse methods with explicit Result<T[]> return type
+    Task<Result<T[]>> TryParseAsync<T>(string filepath) where T : IFileLine, new();
+    Task<Result<T[]>> TryParseAsync<T>(string filepath, ParseOptions options) where T : IFileLine, new();
+    Task<Result<T[]>> TryParseAsync<T>(string[] lines) where T : IFileLine, new();
+    Task<Result<T[]>> TryParseAsync<T>(string[] lines, ParseOptions options) where T : IFileLine, new();
+    Task<Result<T[]>> TryParseAsync<T>(byte[] bytes, Encoding encoding = null) where T : IFileLine, new();
+    Task<Result<T[]>> TryParseAsync<T>(byte[] bytes, Encoding encoding, ParseOptions options) where T : IFileLine, new();
+    Task<Result<T[]>> TryParseAsync<T>(Stream stream, Encoding encoding = null) where T : IFileLine, new();
+    Task<Result<T[]>> TryParseAsync<T>(Stream stream, Encoding encoding, ParseOptions options) where T : IFileLine, new();
 }
 ```
 
@@ -251,6 +271,102 @@ public class ColumnAttribute : Attribute
 [Column(2, 0)]          // Numeric field with default value 0
 ```
 
+### ParseOptions Class
+
+The `ParseOptions` class provides flexible configuration for parsing operations:
+
+```csharp
+public class ParseOptions
+{
+    public char Delimiter { get; set; } = ',';              // Delimiter character (default: comma)
+    public bool SkipHeaderLine { get; set; } = false;       // Skip first line as header
+    public bool TrimFieldValues { get; set; } = true;       // Trim whitespace from values
+    public bool IncludeEmptyLines { get; set; } = true;     // Include empty lines in result
+    public int MaxErrors { get; set; } = -1;                // Max errors before stopping (-1 = unlimited)
+    public int BufferSize { get; set; } = 1024;             // Buffer size for streaming operations
+    
+    // Constructors
+    public ParseOptions();                                  // Default options
+    public ParseOptions(char delimiter);                    // Custom delimiter
+}
+```
+
+#### ParseOptions Usage Examples:
+
+```csharp
+// Using default options
+var options = new ParseOptions();
+
+// Using specific delimiter
+var pipeOptions = new ParseOptions('|');
+
+// Custom configuration
+var customOptions = new ParseOptions()
+{
+    Delimiter = ';',
+    SkipHeaderLine = true,
+    TrimFieldValues = true,
+    IncludeEmptyLines = false
+};
+```
+
+### Result<T> Class
+
+The `Result<T>` class provides explicit success/failure semantics for parsing operations:
+
+```csharp
+public class Result<T>
+{
+    public bool IsSuccess { get; }            // True if operation succeeded
+    public bool IsFailure { get; }            // True if operation failed (opposite of IsSuccess)
+    public T Value { get; }                   // The result value (only valid when IsSuccess is true)
+    public IList<string> Errors { get; }     // List of error messages (only populated when IsFailure is true)
+
+    // Static factory methods
+    public static Result<T> Success(T value);           // Create a successful result
+    public static Result<T> Failure(string error);      // Create a failure result with single error
+    public static Result<T> Failure(IList<string> errors); // Create a failure result with multiple errors
+    public static Result<T> Failure(string error, IList<string> errors); // Create failure with error and additional errors
+}
+```
+
+#### Result<T> Usage Examples:
+
+```csharp
+var parser = new Parser('|');
+
+// Using TryParse for explicit error handling
+var result = parser.TryParse<Employee>("employees.txt");
+
+if (result.IsSuccess)
+{
+    var employees = result.Value;
+    Console.WriteLine($"Successfully parsed {employees.Length} employees");
+}
+else
+{
+    Console.WriteLine($"Parsing failed with errors:");
+    foreach (var error in result.Errors)
+    {
+        Console.WriteLine($"  - {error}");
+    }
+}
+
+// Using TryParseAsync for asynchronous operations
+var asyncResult = await parser.TryParseAsync<Employee>(fileStream, encoding);
+
+if (asyncResult.IsSuccess)
+{
+    var employees = asyncResult.Value;
+    // Process employees
+}
+else
+{
+    // Handle errors
+    LogErrors(asyncResult.Errors);
+}
+```
+
 ## Advanced Usage
 
 ### Custom Type Converters
@@ -292,6 +408,49 @@ public class NameType
             Surname = parts.Skip(1).FirstOrDefault() 
         };
     }
+}
+```
+
+#### Using Custom Types in FileLine Models
+
+Here's how to use the NameType in your FileLine model:
+
+```csharp
+public class Employee : IFileLine
+{
+    [Column(0)]
+    public string Title { get; set; }
+    
+    [Column(1)]  // This column contains full names like "John Doe"
+    public NameType Name { get; set; }
+    
+    [Column(2)]
+    public string Department { get; set; }
+    
+    [Column(3)]
+    public decimal Salary { get; set; }
+    
+    // IFileLine implementation
+    public int Index { get; set; }
+    public IList<string> Errors { get; set; }
+}
+
+// Example usage
+var parser = new Parser(',');
+var employees = parser.Parse<Employee>("employees.csv");
+
+// Assuming the CSV contains:
+// Mr,John Smith,IT,50000
+// Dr,Jane Doe,HR,55000
+
+// The Name property will automatically be converted to NameType
+foreach (var employee in employees)
+{
+    Console.WriteLine($"Title: {employee.Title}");
+    Console.WriteLine($"First Name: {employee.Name.FirstName}");
+    Console.WriteLine($"Last Name: {employee.Name.Surname}");
+    Console.WriteLine($"Department: {employee.Department}");
+    Console.WriteLine($"Salary: {employee.Salary}");
 }
 ```
 
@@ -347,6 +506,81 @@ public class DataService
     }
 }
 ```
+
+### v2.0.0 New Features
+
+Parsley.Net v2.0.0 introduces several major enhancements:
+
+#### 1. Configuration Options with ParseOptions
+
+Configure parsing behavior with the `ParseOptions` class:
+
+```csharp
+var options = new ParseOptions()
+{
+    Delimiter = '|',                    // Custom delimiter
+    SkipHeaderLine = true,             // Skip first line as header
+    TrimFieldValues = true,            // Trim whitespace from values
+    IncludeEmptyLines = false,         // Exclude empty lines from result
+    MaxErrors = 100                    // Stop after 100 errors (use -1 for unlimited)
+};
+
+// Use with Parse methods
+var employees = parser.Parse<Employee>(filePath, options);
+
+// Use with ParseAsync methods
+var employees = await parser.ParseAsync<Employee>(filePath, options);
+```
+
+#### 2. Result Pattern with TryParse Methods
+
+Handle errors explicitly using the Result<T> pattern:
+
+```csharp
+// Synchronous TryParse methods
+var result = parser.TryParse<Employee>("employees.csv");
+if (result.IsSuccess)
+{
+    var employees = result.Value;
+    // Process successfully parsed employees
+}
+else
+{
+    // Handle errors
+    foreach (var error in result.Errors)
+    {
+        Console.WriteLine($"Error: {error}");
+    }
+}
+
+// Asynchronous TryParse methods
+var asyncResult = await parser.TryParseAsync<Employee>(fileStream);
+if (asyncResult.IsSuccess)
+{
+    var employees = asyncResult.Value;
+    // Process employees
+}
+else
+{
+    // Handle errors
+    var errors = asyncResult.Errors;
+}
+```
+
+#### 3. Enhanced Error Reporting
+
+Improved error messages now include line numbers and property names:
+
+```csharp
+// Error messages in v2.0.0+ include line numbers
+// "Line 5: Property 'Name' failed to parse with error - Input string was not in a correct format"
+```
+
+#### 4. Improved Performance and Parallel Processing
+
+- Enhanced parallel processing implementation
+- Better thread safety with reduced locking bottlenecks
+- Improved resource utilization for better performance
 
 ### Enum Support
 
@@ -1024,6 +1258,7 @@ parsley.net/
 | [v1.0.0](https://github.com/CodeShayk/parsley.net/releases/tag/v1.0.0) | 2024-12-01 | Initial release with basic parsing functionality |
 | [v1.1.0](https://github.com/CodeShayk/parsley.net/releases/tag/v1.1.0) | 2024-12-15 | Added async support, stream processing, dependency injection |
 | [v1.1.5](https://github.com/CodeShayk/parsley.net/releases/tag/v1.1.5) | 2025-01-15 | Performance improvements in async parsing, bug fixes |
+| [v2.0.0](https://github.com/CodeShayk/parsley.net/releases/tag/v2.0.0) | 2025-10-13 | Major release: Configuration options (ParseOptions), Result pattern (TryParse methods), enhanced error reporting with line numbers, improved parallel processing, and comprehensive feature consolidation |
 
 ## Advanced Scenarios
 
